@@ -1,0 +1,15 @@
+FROM python:3.9-slim
+
+WORKDIR /app
+
+# Install dependencies
+RUN pip install flask pypdf2
+
+# Copy the backend script
+COPY pdf_extractor_api.py .
+
+# Expose the API port
+EXPOSE 5001
+
+# Run the application
+CMD ["python", "pdf_extractor_api.py"]

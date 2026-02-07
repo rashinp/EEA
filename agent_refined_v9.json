@@ -1,0 +1,123 @@
+{
+  "name": "Agentic_AI_Policy_Evaluator_Refined_v9",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "analyze-policy",
+        "responseMode": "responseNode",
+        "options": {
+          "binaryData": true,
+          "binaryPropertyName": "data"
+        }
+      },
+      "id": "webhook_trigger",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [200, 200],
+      "webhookId": "analyze-policy"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://backend:5001/extract_pdf_text",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "multipart/form-data"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "python_extract",
+      "name": "Python PDF Extractor",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 200]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are an expert AI ethics policy auditor. Your task is to objectively evaluate university policies against 5 key ethical principles. \n\n**STRICT SCORING RUBRIC (Use Evidence Only):**\n- **0-20 (Missing/Negligible):** Principle is not mentioned or only vaguely alluded to without substance.\n- **21-50 (Basic/General):** Principle is mentioned with high-level statements but lacks specific mechanisms or actionable guidelines.\n- **51-80 (Developed/Concrete):** Policy includes specific definitions, guidelines, and some mechanisms (e.g., \"reviews,\" \"committees\") for this principle.\n- **81-100 (Advanced/Comprehensive):** Policy is exhaustive, defining clear procedures, enforcement mechanisms, specific roles, and distinct workflows for this principle.\n\n**Ethical Principles to Evaluate:**\n1.  **Transparency:** Does it explicitly require disclosing AI use to students/staff? Are there mechanisms for explaining AI decisions?\n2.  **Fairness & Equity:** Are there specific protocols to test for and mitigate bias? Is accessible design for disabilities mentioned?\n3.  **Data Privacy & Security:** Are there strict rules on data usage, consent, and storage specific to AI tools? \n4.  **Human Oversight:** Is there a defined human-in-the-loop for high-stakes decisions? Who is accountable?\n5.  **Academic Integrity:** Are there clear rules on student AI use (allowed/prohibited cases) and plagiarism definitions updated for GenAI?\n\n**Input Text:**\n{{ $json.text }}\n\n**Task:**\nAnalyze the text above for University: {{ $('Webhook').item.json.query.universityName || $('Webhook').item.json.body.universityName || $('Webhook').item.json.body.text }}\n\nReturn **ONLY** a JSON object (no markdown formatting) with the following structure:\n{\n  \"analysis\": [\n    {\n      \"principle\": \"Transparency\",\n      \"score\": <int>,\n      \"strengths\": [\"<specific evidence>\"],\n      \"weaknesses\": [\"<specific gap>\"],\n      \"opportunities\": [\"<actionable recommendation>\"],\n      \"summary\": \"<2 sentence outcome>\"\n    },\n    ...\n  ],\n  \"overall_score\": <weighted average int>,\n  \"overall_summary\": \"<concise executive summary of the policy maturity>\"\n}",
+        "batching": {}
+      },
+      "id": "llm_chain",
+      "name": "Basic LLM Chain",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [640, 200]
+    },
+    {
+      "parameters": {
+        "options": {
+            "temperature": 0.1
+        }
+      },
+      "id": "gemini_model",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [640, 400],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "NYgMO5OWUggWhEpf",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst results = [];\n\nfor (const item of items) {\n  const llmOutput = item.json.output || item.json.text || item.json.response || '';\n  \n  // Try to parse as JSON first (if LLM returns structured JSON)\n  let parsedData = null;\n  try {\n    // Remove markdown code blocks if present\n    const cleanedOutput = llmOutput.replace(/```json\\n?|\\n?```/g, '').trim();\n    parsedData = JSON.parse(cleanedOutput);\n  } catch (e) {\n    console.log('JSON parsing failed, using regex extraction');\n  }\n  \n  let analysis = [];\n  let overallScore = 0;\n  let overallSummary = '';\n  \n  if (parsedData && parsedData.analysis) {\n    analysis = parsedData.analysis;\n    overallScore = parsedData.overall_score || 0;\n    overallSummary = parsedData.overall_summary || '';\n  } \n  \n  // Get University Name from the Webhook node using query param or body fallback\n  const webhookData = $('Webhook').first().json;\n  const universityName = webhookData.query?.universityName || webhookData.body?.universityName || webhookData.body?.text || 'Unknown University';\n  \n  results.push({\n    json: {\n      universityName: universityName,\n      analysis: analysis,\n      overall_score: overallScore,\n      overall_summary: overallSummary\n    }\n  });\n}\n\nreturn results;"
+      },
+      "id": "process_output",
+      "name": "Code in JavaScript",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [860, 200]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "respond_webhook",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1080, 200],
+      "executeOnce": false
+    }
+  ],
+  "connections": {
+    "webhook_trigger": {
+      "main": [["python_extract"]]
+    },
+    "python_extract": {
+      "main": [["llm_chain"]]
+    },
+    "llm_chain": {
+      "main": [["process_output"]]
+    },
+    "gemini_model": {
+      "ai_languageModel": [["llm_chain"]]
+    },
+    "process_output": {
+      "main": [["respond_webhook"]]
+    }
+  },
+  "active": true
+}
